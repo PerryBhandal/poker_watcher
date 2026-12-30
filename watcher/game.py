@@ -56,14 +56,18 @@ def recommend(hand, board, opponents, pot, price, stack):
     price = min(price, stack)
     chance = equity(tuple(hand), tuple(board), opponents)
     odds = price / (pot + price)
-    raise_by = None
+    raise_by = bet = None
     if chance > max(0.61 if opponents == 1 else 0.52, odds + 0.26) and stack > price:
-        action = "Raise" if price else "Bet"
+        # Preflop the big blind can raise even when checking is free.
+        action = "Raise" if price or not board else "Bet"
         reason = "Strong equity for value."
-        if price:
-            # Size the increase above the call using the pot after calling.
-            target = round(2 * (pot + price) / 3)
-            raise_by = min(stack - price, max(price, target))
+        # The amount is the increase above the call, never the call itself.
+        target = round(2 * (pot + price) / 3)
+        size = min(stack - price, max(1, price, target))
+        if action == "Raise":
+            raise_by = size
+        else:
+            bet = size
     elif not price:
         action, reason = (
             "Check",
@@ -78,6 +82,7 @@ def recommend(hand, board, opponents, pot, price, stack):
     return {
         "action": action,
         "raise_by": raise_by,
+        "bet": bet,
         "reason": reason,
         "equity": round(chance * 100, 1),
         "odds": round(odds * 100, 1),

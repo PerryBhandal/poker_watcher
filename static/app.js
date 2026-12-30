@@ -8,16 +8,20 @@ function deal(id,n,cards){
   $(id).innerHTML=Array.from({length:n},(_,i)=>cards[i]?
     `<div class="card dealt ${color(cards[i])}">${face(cards[i])}<span>${suits[cards[i][1]]}</span></div>`:'<div class="card"></div>').join('')
 }
-function formatAdvice({advice:a,price,players}){
-  let action=a.action
-  let cost=` · ${chips(price)} to call`
-  if(a.raise_by!=null){
-    action+=` by ${chips(a.raise_by)}`
-    const total=price+a.raise_by
-    cost=`<br>${chips(price)} to call · ${chips(total)} total now`
-    if(total===players.at(-1).stack)cost+=' (all-in)'
+function formatAdvice({advice:a,price,players,street}){
+  const stats=`${a.equity}% equity · ${a.odds}% required`
+  const amount=a.raise_by??a.bet
+  if(amount==null){
+    return `<b>${a.action}</b>${a.reason}<br><span class="small">${stats} · ${chips(price)} to call</span>`
   }
-  return `<b>${action}</b>${a.reason}<br><span class="small">${a.equity}% equity · ${a.odds}% required${cost}</span>`
+  const label=a.raise_by!=null||street==='Preflop'?'Raise by':'Bet'
+  const total=price+amount
+  const allIn=total===players.at(-1).stack
+  const breakdown=price?`${chips(price)} to call · ${chips(total)} total now`:''
+  const detail=[breakdown,allIn?'All-in':''].filter(Boolean).join(' · ')
+  return `<b>${label} ${chips(amount)} ${amount===1?'chip':'chips'}</b>`+
+    (detail?`<div>${detail}</div>`:'')+
+    `<span class="small">${a.reason}<br>${stats}</span>`
 }
 let previous=''
 let latest, view=0

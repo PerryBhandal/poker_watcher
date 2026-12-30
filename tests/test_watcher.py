@@ -84,6 +84,21 @@ def test_raise_size(pot, price, stack, action, raise_by):
     advice = recommend(["As", "Ks"], ["Qs", "Js", "Ts"], 1, pot, price, stack)
     assert advice["action"] == action
     assert advice["raise_by"] == raise_by
+    assert advice["bet"] == (67 if action == "Bet" else None)
+
+
+def test_free_preflop_action_is_a_sized_raise():
+    advice = recommend(["As", "Ac"], [], 1, 90, 0, 225)
+    assert advice["action"] == "Raise"
+    assert advice["raise_by"] == 60
+    assert advice["bet"] is None
+
+
+def test_opening_bet_is_capped_at_stack():
+    advice = recommend(["As", "Ks"], ["Qs", "Js", "Ts"], 1, 100, 0, 30)
+    assert advice["action"] == "Bet"
+    assert advice["bet"] == 30
+    assert advice["raise_by"] is None
 
 
 def test_controls():
