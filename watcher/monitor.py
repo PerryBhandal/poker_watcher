@@ -1,0 +1,268 @@
+import logging
+import threading
+import time
+from base64 import b64encode
+from dataclasses import dataclass, field
+from difflib import SequenceMatcher
+
+import cv2
+import numpy as np
+
+from .game import STREETS, Game, recommend
+from .source import Discord
+from .tabs import detect
+from .vision import Deck, Reader, cards, seat_centers, tables
+
+
+def rivals(frame):
+    # Exposed red backs immediately above each name, absent after folding.
+    return sum(
+        np.count_nonzero(
+            cv2.inRange(
+                frame[y - 18 : y - 7, x - 21 : x + 21], (0, 0, 120), (120, 120, 255)
+            )
+        )
+        > 85
+        for x, y in seat_centers(frame)
+    )
+
+
+@dataclass
+class TableState:
+    game: Game = field(default_factory=Game)
+    practice: bool = False
+    price: int | None = None
+    advice: dict | None = None
+    last_decision: tuple | None = None
+    updated: float | None = None
+    pending: bool = False
+    icon: str | None = None
+
+    def suspend(self):
+        self.price = self.advice = self.last_decision = None
+        self.game.streak = 0
+        self.game.names = [""] * len(self.game.players)
+        self.pending = False
+
+    def snapshot(self, index, live):
+        g = self.game
+        return {
+            "index": index,
+            "live": live,
+            "practice": self.practice,
+            "number": g.number,
+            "street": STREETS[len(g.board)] if g.active else "Between hands",
+            "players": [p.copy() for p in g.players],
+            "hand": g.hand,
+            "board": g.board,
+            "pot": g.pot,
+            "price": self.price if live else None,
+            "advice": self.advice if live else None,
+            "history": list(g.history),
+            "pending": self.pending,
+            "icon": self.icon,
+            "age": int(time.monotonic() - self.updated) if self.updated else None,
+        }
+
+
+def encode(image):
+    return b64encode(
+        cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 90])[1]
+    ).decode()
+
+
+class Monitor:
+    def __init__(self):
+        self.deck = Deck()
+        self.sessions = [TableState()]
+        self.selected = 0
+        self.candidate = None
+        self.frames = 0
+        self.lock = threading.Lock()
+        self.running = True
+        self.revision = 0
+        self.status = "Looking for Discord"
+        self.preview = None
+        self.live = False
+        self.verified = {}
+
+    @property
+    def game(self):
+        return self.sessions[self.selected].game
+
+    def control(self, action, index=None):
+        with self.lock:
+            if index is None:
+                index = self.selected
+            if not 0 <= index < len(self.sessions):
+                return False
+            session = self.sessions[index]
+            if action == "new":
+                self.sessions[index] = TableState(
+                    practice=session.practice, icon=session.icon
+                )
+                self.running = True
+            elif action == "pause":
+                self.running = not self.running
+            elif action == "practice":
+                session.practice = not session.practice
+                session.advice = None
+            self.revision += 1
+            if action == "pause" or (action == "new" and index == self.selected):
+                self.clear("Looking for ropeboard" if self.running else "Paused")
+            return True
+
+    def clear(self, status):
+        self.status = status
+        self.live = False
+        self.preview = None
+        self.sessions[self.selected].suspend()
+        self.candidate = None
+        self.frames = 0
+
+    def state(self):
+        with self.lock:
+            games = [
+                s.snapshot(i, self.live and self.selected == i)
+                for i, s in enumerate(self.sessions)
+            ]
+            return {
+                **games[self.selected],
+                "tables": games,
+                "selected": self.selected,
+                "status": self.status,
+                "running": self.running,
+                "preview": self.preview,
+                "labels": sorted({key[:2] for key in self.deck.examples}),
+            }
+
+    def route(self, layout, strip, seats):
+        # Never attribute a frame from an ambiguous outline or a switch animation.
+        if layout is None:
+            self.clear("Waiting for a clear table tab")
+            return False
+        count, selected = layout
+        if self.candidate != layout:
+            self.clear("Checking table selection")
+            self.candidate = layout
+        self.frames += 1
+        if self.frames < (3 if count < len(self.sessions) else 2):
+            return False
+        if count > len(self.sessions):
+            self.sessions.append(TableState())
+        elif count < len(self.sessions):
+            # The right table slides left if the original left table closes.
+            # Match opponents, excluding the streamer who plays both games.
+            def similarity(s):
+                if len(s.game.players) != len(seats):
+                    return -1
+                return sum(
+                    SequenceMatcher(None, p["name"].lower(), name.lower()).ratio()
+                    for p, (name, _) in zip(s.game.players[:-1], seats[:-1])
+                    if name and p["name"]
+                )
+
+            scores = list(map(similarity, self.sessions))
+            keep = (
+                self.selected
+                if abs(scores[0] - scores[1]) < 0.4
+                else int(scores[1] > scores[0])
+            )
+            self.sessions = [self.sessions[keep]]
+        self.selected = selected
+        for i, s in enumerate(self.sessions):
+            s.icon = encode(strip[4:40, 4 + 58 * i : 59 + 58 * i])
+        return True
+
+    def locate(self, source, reader):
+        windows = source.windows()
+        for window, named in windows:
+            frame = source.read(window)
+            if frame is None:
+                continue
+            candidates = list(tables(frame, include_tabs=True))
+            if len(candidates) > 1:
+                return None, "Expand only ropeboard’s stream"
+            if not candidates:
+                continue
+            now = time.monotonic()
+            if named or self.verified.get(window.id, 0) > now:
+                return candidates[0], "Watching ropeboard"
+            if reader.target(frame):
+                self.verified[window.id] = now + 25
+                return candidates[0], "Watching ropeboard"
+        self.verified.clear()
+        return None, (
+            "Show ropeboard’s stream and name in Discord"
+            if windows
+            else "Waiting for Discord"
+        )
+
+    def process(self, capture, reader, revision):
+        table, strip = capture
+        layout = detect(strip)
+        with self.lock:
+            if revision != self.revision:
+                return
+            if layout is None or self.candidate != layout:
+                self.route(layout, strip, [])
+                return
+        holes, community = cards(table)
+        readings = [self.deck.classify(t) for t in holes + community]
+        labels = [r[0] for r in readings]
+        hand, board = labels[: len(holes)], labels[len(holes) :]
+        pot, price = reader.amounts(table)
+        seats = list(reader.seats(table))
+        thumbnail = encode(table)
+        with self.lock:
+            if revision != self.revision or not self.route(layout, strip, seats):
+                return
+            session = self.sessions[self.selected]
+            g = session.game
+            g.seats(seats)
+            good = g.observe(hand, board, pot)
+            if good:
+                for tile, (label, confident) in zip(holes + community, readings):
+                    if label == "??" and g.streak == 3:
+                        self.deck.review(tile)
+                    elif confident:
+                        self.deck.learn(tile, label)
+            self.preview = thumbnail
+            session.price = price
+            session.updated = time.monotonic()
+            self.live = True
+            session.pending = bool(hand or board) and (not good or "??" in labels)
+            self.status = f"Watching ropeboard · Table {self.selected + 1} of {len(self.sessions)}"
+            session.advice = None
+            decision = (pot, price, rivals(table), seats[-1][1])
+            stable = decision == session.last_decision
+            session.last_decision = decision
+            if good and session.practice and hand and g.streak >= 3 and stable:
+                session.advice = recommend(
+                    hand, board, decision[2], pot, price, seats[-1][1]
+                )
+
+    def run(self):
+        reader = Reader()
+        source = None
+        while True:
+            time.sleep(0.35)
+            if not self.running:
+                continue
+            revision = self.revision
+            try:
+                source = source or Discord()
+                table, status = self.locate(source, reader)
+                if table is None:
+                    with self.lock:
+                        if revision == self.revision:
+                            self.clear(status)
+                    time.sleep(1)
+                else:
+                    self.process(table, reader, revision)
+            except Exception:
+                logging.getLogger(__name__).exception("Capture interrupted")
+                with self.lock:
+                    self.clear("Check the X11 display and Discord window")
+                source = None
+                time.sleep(3)

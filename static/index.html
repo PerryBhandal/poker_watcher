@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Poker Watcher</title>
+<link href="/static/style.css" rel="stylesheet">
+<header><div class="wrap bar">
+  <div class="brand"><svg width="34" height="38" viewBox="0 0 34 38"><rect width="22" height="29" x="3" y="5" rx="4" transform="rotate(-10 14 20)" fill="none" stroke="currentColor" stroke-width="2"/><rect x="10" y="6" width="22" height="29" rx="4" fill="currentColor" transform="rotate(7 21 20)"/><path d="M21 12Q10 23 18 24L20 23L19 27H24L22 23Q26 26 27 22Q28 19 21 12" fill="#102421"/></svg>Poker Watcher</div>
+  <div class="actions"><button id="pause">Pause</button><button id="new" class="primary">＋ &nbsp; Start new game</button></div>
+</div></header>
+<main class="wrap">
+  <div class="bar line"><div class="source"><i id="light"></i><span id="status">Connecting</span></div><button class="link" id="library">Card library</button></div>
+  <nav id="tabs" aria-label="Poker tables"></nav>
+  <div class="layout"><div class="stack">
+    <section class="felt">
+      <div class="bar"><div class="eyebrow" id="number">Hand —</div><span class="pill" id="street"></span></div>
+      <div class="center">
+        <div class="pot">Pot &nbsp;<b id="pot">—</b></div>
+        <div class="cards" id="board"></div>
+        <div class="eyebrow" id="caption">Your cards</div>
+        <div class="cards" id="hand"></div>
+      </div>
+    </section>
+    <section><div class="bar"><h2>Players</h2><span class="small">Stack in chips</span></div><div id="players"></div></section>
+    <section><h2>Hand history</h2><div id="history"></div></section>
+  </div>
+  <div class="stack">
+    <section><div class="bar"><h2 id="adviceTitle">Practice advice</h2><button role="switch" aria-label="Practice advice" aria-checked="false" id="practice"></button></div>
+      <div id="advice"></div>
+      <div class="small note">Use only where permitted. PokerStars prohibits live advice.</div>
+    </section>
+    <section><div class="bar"><h2>Discord stream</h2><span class="small">ropeboard</span></div>
+      <div id="frame"><img id="preview" alt="Cropped poker table" hidden><div id="hint">Keep ropeboard’s stream open in a visible Discord window.</div></div>
+    </section>
+  </div></div>
+  <footer>OpenCV · Local capture &nbsp; / &nbsp; Hold’em</footer>
+</main>
+<dialog id="deck"><div class="bar"><h2>Card library</h2><button onclick="this.closest('dialog').close()">Close</button></div><p class="small">New card images are saved locally after three confident readings. Rank and suit are recognized separately.</p><div id="grid"></div></dialog>
+<script src="/static/app.js"></script>
+</html>
