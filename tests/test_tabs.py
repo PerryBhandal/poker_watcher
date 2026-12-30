@@ -20,6 +20,10 @@ def test_outline(name, index):
     header = strip(name)
     assert detect(header) == (2, index)
     assert detect(cv2.GaussianBlur(header, (3, 3), 0)) == (2, index)
+    small = cv2.resize(header, None, fx=0.55, fy=0.55)
+    enlarged = cv2.resize(small, (120, 40))
+    jpeg = cv2.imencode(".jpg", enlarged, [cv2.IMWRITE_JPEG_QUALITY, 65])[1]
+    assert detect(cv2.imdecode(jpeg, cv2.IMREAD_COLOR)) == (2, index)
 
 
 def single(filled):

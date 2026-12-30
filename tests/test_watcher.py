@@ -7,7 +7,8 @@ from watcher.monitor import Monitor
 from watcher.vision import ASSETS, Deck, cards, tables
 
 
-def test_table_registration_and_cross_matching(tmp_path):
+@pytest.mark.parametrize("scale", [1, 0.75, 1.45, 1.5])
+def test_table_registration_and_cross_matching(tmp_path, scale):
     image = np.zeros((624, 336, 3), np.uint8)
     image[60:474, 24:311] = (49, 110, 25)
     for x, label in zip([9, 56], ["Ac", "7c"]):
@@ -18,6 +19,11 @@ def test_table_registration_and_cross_matching(tmp_path):
         )
     deck = Deck(tmp_path)
     del deck.examples["Ac_hole"]
+    if scale != 1:
+        phone = cv2.copyMakeBorder(image, 51, 0, 0, 0, cv2.BORDER_CONSTANT)
+        resized = cv2.resize(phone, None, fx=scale, fy=scale)
+        jpeg = cv2.imencode(".jpg", resized, [cv2.IMWRITE_JPEG_QUALITY, 75])[1]
+        image = cv2.imdecode(jpeg, cv2.IMREAD_COLOR)
     hand, board = cards(next(tables(image)))
     assert [deck.classify(t)[0] for t in hand + board] == ["Ac", "7c", "4h", "Kc", "Th"]
     for _ in range(3):

@@ -18,7 +18,10 @@ def _border(tile):
         strength = min(brightness[top].max(), brightness[base].max())
         # Require a dark gap outside the rectangle. Eliminate broad white bands.
         strength -= brightness[y - 2] * 0.55
-        hue = min(cyan[top].max(), cyan[base].max())
+        # Video compression can spread one edge across several rows. Require
+        # teal on both edges, but allow the stronger one to confirm a faint one.
+        low, high = sorted((cyan[top].max(), cyan[base].max()))
+        hue = (low + high) / 2 if low >= 8 else 0
         if best is None or strength > best[0]:
             best = (strength, hue)
     return best
@@ -35,6 +38,6 @@ def detect(strip):
         return (1, 0)
     if right[0] < 48 or np.median(sides) < 30:
         return None
-    if max(left[1], right[1]) < 17 or abs(left[1] - right[1]) < 14:
+    if max(left[1], right[1]) < 17 or min(left[1], right[1]) > 0:
         return None
     return (2, int(right[1] > left[1]))

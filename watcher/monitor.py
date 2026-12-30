@@ -2,6 +2,7 @@ import logging
 import threading
 import time
 from base64 import b64encode
+from collections import deque
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
@@ -27,22 +28,66 @@ def rivals(frame):
     )
 
 
+def confirmed(values):
+    """Require two matching reads, allowing a single missing one in three."""
+    known = [v for v in values if v is not None]
+    if len(known) >= 2 and known[-1] == known[-2]:
+        return known[-1]
+    return None
+
+
 @dataclass
 class TableState:
     game: Game = field(default_factory=Game)
     practice: bool = False
     price: int | None = None
     advice: dict | None = None
+    advice_wait: str | None = None
     last_decision: tuple | None = None
+    amounts: deque = field(default_factory=lambda: deque(maxlen=3))
     updated: float | None = None
     pending: bool = False
     icon: str | None = None
 
     def suspend(self):
-        self.price = self.advice = self.last_decision = None
+        self.price = self.advice = self.advice_wait = self.last_decision = None
+        self.amounts.clear()
         self.game.streak = 0
         self.game.names = [""] * len(self.game.players)
         self.pending = False
+
+    def decide(self, hand, board, good, opponents, pot, price, stack):
+        self.price = price
+        self.advice = self.advice_wait = None
+        # Never carry a reading past a change of cards, action buttons or rivals.
+        key = (hand, board, price, opponents)
+        if key != self.last_decision:
+            self.amounts.clear()
+        self.last_decision = key
+        self.amounts.append((pot, stack))
+        if not self.practice:
+            return
+        if len(hand) != 2:
+            self.advice_wait = "Waiting for both hole cards."
+        elif "??" in hand + board:
+            self.advice_wait = "Couldn’t identify every card."
+        elif not good:
+            self.advice_wait = "Confirming the cards."
+        elif price is None:
+            self.advice_wait = "Waiting for a readable Check or Call button."
+        elif not opponents:
+            self.advice_wait = "No opponent card backs detected."
+        else:
+            pot = confirmed(p for p, _ in self.amounts)
+            stack = confirmed(s for _, s in self.amounts)
+            if len(self.amounts) < 2:
+                self.advice_wait = "Confirming the action."
+            elif not pot:
+                self.advice_wait = "Waiting for a consistent pot amount."
+            elif not stack:
+                self.advice_wait = "Waiting for a readable stack with chips left."
+            else:
+                self.advice = recommend(hand, board, opponents, pot, price, stack)
 
     def snapshot(self, index, live):
         g = self.game
@@ -58,6 +103,7 @@ class TableState:
             "pot": g.pot,
             "price": self.price if live else None,
             "advice": self.advice if live else None,
+            "advice_wait": self.advice_wait if live else None,
             "history": list(g.history),
             "pending": self.pending,
             "icon": self.icon,
@@ -106,7 +152,7 @@ class Monitor:
                 self.running = not self.running
             elif action == "practice":
                 session.practice = not session.practice
-                session.advice = None
+                session.advice = session.advice_wait = None
             self.revision += 1
             if action == "pause" or (action == "new" and index == self.selected):
                 self.clear("Looking for ropeboard" if self.running else "Paused")
@@ -176,27 +222,31 @@ class Monitor:
 
     def locate(self, source, reader):
         windows = source.windows()
+        now = time.monotonic()
+        status = "Cannot read the Discord window" if windows else "Waiting for Discord"
+        found_table = False
         for window, named in windows:
             frame = source.read(window)
             if frame is None:
                 continue
             candidates = list(tables(frame, include_tabs=True))
             if len(candidates) > 1:
+                self.verified.clear()
                 return None, "Expand only ropeboard’s stream"
             if not candidates:
+                status = "Discord visible · No supported poker table found"
                 continue
-            now = time.monotonic()
-            if named or self.verified.get(window.id, 0) > now:
+            found_table = True
+            if named or self.verified.get(window.id, 0) > now or reader.target(frame):
+                # Discord auto-hides stream labels. Renew only while this window
+                # still shows one table, with a short grace period for frame drops.
+                self.verified = {window.id: now + 4}
                 return candidates[0], "Watching ropeboard"
-            if reader.target(frame):
-                self.verified[window.id] = now + 25
-                return candidates[0], "Watching ropeboard"
-        self.verified.clear()
-        return None, (
-            "Show ropeboard’s stream and name in Discord"
-            if windows
-            else "Waiting for Discord"
-        )
+        if not any(window.id in self.verified for window, _ in windows):
+            self.verified.clear()
+        if found_table:
+            status = "Poker table found · Show ropeboard’s name in Discord"
+        return None, status
 
     def process(self, capture, reader, revision):
         table, strip = capture
@@ -206,6 +256,7 @@ class Monitor:
                 return
             if layout is None or self.candidate != layout:
                 self.route(layout, strip, [])
+                self.preview = encode(table)
                 return
         holes, community = cards(table)
         readings = [self.deck.classify(t) for t in holes + community]
@@ -228,19 +279,11 @@ class Monitor:
                     elif confident:
                         self.deck.learn(tile, label)
             self.preview = thumbnail
-            session.price = price
             session.updated = time.monotonic()
             self.live = True
             session.pending = bool(hand or board) and (not good or "??" in labels)
             self.status = f"Watching ropeboard · Table {self.selected + 1} of {len(self.sessions)}"
-            session.advice = None
-            decision = (pot, price, rivals(table), seats[-1][1])
-            stable = decision == session.last_decision
-            session.last_decision = decision
-            if good and session.practice and hand and g.streak >= 3 and stable:
-                session.advice = recommend(
-                    hand, board, decision[2], pot, price, seats[-1][1]
-                )
+            session.decide(hand, board, good, rivals(table), pot, price, seats[-1][1])
 
     def run(self):
         reader = Reader()
@@ -255,9 +298,11 @@ class Monitor:
                 table, status = self.locate(source, reader)
                 if table is None:
                     with self.lock:
+                        retry_soon = self.live
                         if revision == self.revision:
                             self.clear(status)
-                    time.sleep(1)
+                    if not retry_soon:
+                        time.sleep(1)
                 else:
                     self.process(table, reader, revision)
             except Exception:

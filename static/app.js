@@ -41,7 +41,7 @@ function show(data, picked){
   }))
   $('new').textContent=multi?'Start new game · T'+(view+1):'＋  Start new game'
   $('adviceTitle').textContent='Practice advice'+(multi?' · T'+(view+1):'')
-  $('hint').textContent=hidden?'This table is hidden in Discord. Tracking resumes when it is selected.':'Keep ropeboard’s stream open in a visible Discord window.'
+  $('hint').textContent=hidden?'This table is hidden in Discord. Tracking resumes when it is selected.':s.status
   if(hidden)s.preview=null
 
   $('status').textContent=s.status
@@ -68,8 +68,9 @@ function show(data, picked){
   $('hint').hidden=!!s.preview
   if(s.preview)$('preview').src='data:image/jpeg;base64,'+s.preview
   $('history').innerHTML=s.history.map(h=>`<div class="row">#${h.number} <strong>${h.street}</strong><span>${short(h.hand)}</span> · <span>${short(h.board)}</span><b>Pot ${chips(h.pot)}</b></div>`).join('')||'Completed hands will appear here automatically.'
-  $('advice').innerHTML=s.advice?formatAdvice(s):
-    hidden?'Waiting for this table to return.':!s.practice?'Off · Tracking only':!s.live?'Waiting for stream':'Waiting for a clear decision and price.'
+  if(s.advice)$('advice').innerHTML=formatAdvice(s)
+  else $('advice').textContent=hidden?'Waiting for this table to return.':
+    !s.practice?'Off · Tracking only':!s.live?s.status:s.advice_wait||'Confirming the action.'
   $('library').textContent='Card library · '+s.labels.length+'/52'
   if(previous!==s.labels.join()){
     previous=s.labels.join()

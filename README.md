@@ -4,6 +4,8 @@ Run `./run.sh` here to start or reopen the [local dashboard](http://127.0.0.1:87
 
 Show ropeboard's name and one portrait phone stream in an unminimized Discord window. Keep the phone's top bar visible. The watcher checks the name by title or OCR. It supports the green three-seat layout and red eight-seat tournament layout seen on this stream. It retries after interruptions. It can't join calls, change streams or click poker controls. Name matching in a sidebar can't establish who is sharing when multiple streams are present.
 
+Once verified, the watcher follows a single table in the same Discord window even if the name overlay fades. It allows gaps of up to four seconds between detections. If the window disappears, multiple streams appear, or the gap lasts longer, show the name again. A change of streamer in the same window without a visible interruption can go undetected.
+
 ## Table switching
 
 When two tables appear in the phone header, the dashboard shows Table 1 on the left and Table 2 on the right. The teal outline identifies the selected game. Gray and red notification borders do not switch games. An unclear outline temporarily suspends updates. Click a dashboard tab to inspect it locally. The dashboard follows the next selection change on the stream.
@@ -16,6 +18,8 @@ The icons reflect the phone header. Only the selected table exposes the board, s
 - **Practice advice** starts off independently for each table. Use only where permitted. [PokerStars prohibits real-time action recommendations](https://www.pokerstars.com/poker/room/prohibited/). The estimate requires action buttons, a readable price, pot and stack, complete cards and an opponent showing card backs. Against one opponent the evaluator enumerates turn and river outcomes exactly. Other situations use 20,000 sampled deals. Ties share the pot. The policy compares showdown equity to pot odds and uses a value threshold for betting or raising. It assumes random holdings and ignores ranges, future betting, side pots and tournament payouts. This is a heuristic.
 
 **Raise by** shows the extra chips above the call. For a pot of 100 and a call of 20, “Raise by 80” means putting in 100 chips now. The target is two-thirds of the pot after calling, rounded to whole chips, with the call amount as a floor. The watcher caps the raise at the chips left after calling and marks an all-in. It cannot see the table’s exact minimum raise.
+
+When advice is on, the panel explains what is missing. The watcher confirms the cards, price and opponent count across two readings. For the same decision, it can use two matching pot or stack readings from the last three frames if one is unreadable. A conflicting value, missing action button or unclear table selection suspends advice. If amounts or cards are hard to read, enlarge the stream and check the preview. Repeated OCR readings can still be wrong.
 
 ## Local card learning
 
