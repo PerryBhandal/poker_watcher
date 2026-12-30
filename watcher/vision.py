@@ -13,6 +13,7 @@ ASSETS = ROOT / "assets"
 
 
 MENU = cv2.imread(str(ASSETS / "menu.png"), cv2.IMREAD_GRAYSCALE)
+COMPACT_MENU = cv2.resize(MENU, (23, 24))
 
 
 def red_tables(frame):
@@ -74,20 +75,25 @@ def tables(frame, *, include_tabs=False):
         transform = np.float32(
             [[w / 287, 0, x - 24 * w / 287], [0, h / 414, y - 60 * h / 414]]
         )
+        offset = transform.copy()
+        offset[1, 2] -= 51 * transform[1, 1]
+        header = cv2.warpAffine(
+            frame, offset, (150, 40), flags=cv2.WARP_INVERSE_MAP | cv2.INTER_LINEAR
+        )
+        menu = cv2.cvtColor(header[:35, :28], cv2.COLOR_BGR2GRAY)
+        if cv2.matchTemplate(menu, COMPACT_MENU, cv2.TM_CCOEFF_NORMED).max() > 0.68:
+            # On iOS the tabs are smaller and the felt occupies less of the
+            # phone. Align the cards and seat labels before sampling the table.
+            transform[:, 2] += transform[:, :2] @ np.float32([-4, -6])
+            transform[:, :2] *= 1.025
+            strip = cv2.resize(header[3:31, 25:109], (120, 40))
+        else:
+            strip = header[:, 30:150]
         table = cv2.warpAffine(
             frame, transform, (336, 624), flags=cv2.WARP_INVERSE_MAP | cv2.INTER_LINEAR
         )
         if table[114:141, 15:80].mean() < 155 and table[114:141, 255:317].mean() < 155:
-            if not include_tabs:
-                yield table
-                continue
-            # The 120 x 40 strip contains only the two tab positions above the felt.
-            offset = transform.copy()
-            offset[:, 2] += transform[:, :2] @ np.float32([30, -51])
-            strip = cv2.warpAffine(
-                frame, offset, (120, 40), flags=cv2.WARP_INVERSE_MAP | cv2.INTER_LINEAR
-            )
-            yield table, strip
+            yield (table, strip) if include_tabs else table
 
 
 def cards(table):
@@ -263,32 +269,44 @@ class Reader:
         return self.ocr.GetUTF8Text().strip(" |\n")
 
     def amount(self, area, *, stack=False):
+        if stack:
+            # The moving turn timer shades part of the stack. Estimate the
+            # background above and below each digit to remove the vertical edge.
+            gray = cv2.cvtColor(area, cv2.COLOR_BGR2GRAY).astype(np.float32)
+            bg = np.median(gray[[0, 1, -2, -1]], axis=0)
+            ink = (gray - bg) * 255 / np.maximum(255 - bg, 1)
+            area = cv2.cvtColor(
+                np.clip(ink, 0, 255).astype(np.uint8), cv2.COLOR_GRAY2BGR
+            )
         text = self.line(area)
         if stack and "all" in text.lower():
             return 0
         value = number(text)
         if value is None:
-            value = number(self.line(contrast(area)))
+            # Small, dim stack digits disappear under a hard threshold.
+            retry = (
+                cv2.addWeighted(area, 1.6, area, 0, -80) if stack else contrast(area)
+            )
+            value = number(self.line(retry))
         return value
 
     def seats(self, im):
         red = tournament(im)
         for cx, cy in seat_centers(im) + [(55, 470)]:
             hero = cy == 470
-            half = 40 if hero else 32
+            # Exclude the badge at the edge of the three-seat nameplate.
+            half = 32 if red else 26
             x = cx - half
             if not hero and not red:
                 _b, g, r = im[cy + 8 : cy + 18, cx - 27 : cx + 26].mean((0, 1))
                 if g - r > 18:
                     yield "", None
                     continue
-            if cx == 48 and not red:
-                x = 21
             area = (
                 im[513:530, 17:97] if hero else im[cy - 6 : cy + 7, x : cx + half + 1]
             )
             name = self.line(cv2.normalize(area, None, 0, 255, cv2.NORM_MINMAX))
-            name = max(name.split(), key=len, default="")
+            name = " ".join(name.split())
             # Blue text denotes an action, even if OCR misspells it.
             if np.sum(area[:, :, 0].astype(float) - area[:, :, 2] > 60) > 14:
                 name = ""
@@ -306,7 +324,7 @@ class Reader:
                 area = (
                     im[cy + 7 : cy + 20, cx - 32 : cx + 33]
                     if red
-                    else im[128:140, x : cx + half + 1]
+                    else im[127:139, x : cx + half + 1]
                 )
             else:
                 area = im[532:550, 28:82]

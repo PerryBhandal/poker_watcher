@@ -80,6 +80,11 @@ def test_unreadable_tab_shows_preview_without_advice():
     assert not state["live"] and state["advice"] is None
 
 
+def test_ios_timer_crossing_stack():
+    tile = cv2.imread(str(Path(__file__).parent / "fixtures/ios-timer.png"))
+    assert Reader().amount(tile, stack=True) == 120
+
+
 def test_action_buttons_and_unreadable_price():
     reader = Reader()
     frame = np.zeros((624, 336, 3), np.uint8)

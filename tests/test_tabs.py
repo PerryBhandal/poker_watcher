@@ -6,7 +6,7 @@ import pytest
 
 from watcher.monitor import Monitor
 from watcher.tabs import detect
-from watcher.vision import ASSETS, seat_centers, tables
+from watcher.vision import ASSETS, Deck, cards, seat_centers, tables
 
 
 def strip(name):
@@ -43,6 +43,28 @@ def test_count():
     ambiguous = strip("right")
     ambiguous[:, :58] = strip("left-alert")[:, :58]
     assert detect(ambiguous) is None
+
+
+@pytest.mark.parametrize("scale", [1, 0.8, 1.3])
+def test_ios_green_table(tmp_path, scale):
+    phone = np.zeros((675, 336, 3), np.uint8)
+    header = strip("ios-header")
+    phone[: header.shape[0], : header.shape[1]] = header
+    phone[111:525, 24:311] = (49, 110, 25)
+    for x, label in [(6, "5c"), (54, "9s")]:
+        phone[526:568, x : x + 46] = cv2.imread(str(ASSETS / f"cards/{label}_hole.png"))
+    phone[374:427, 67:105] = cv2.imread(str(ASSETS / "cards/3d_board.png"))
+    # Seat and stack centers must align even when the header itself is readable.
+    for x, y in [(46, 117), (289, 130), (55, 549)]:
+        cv2.circle(phone, (x, y + 51), 2, (255, 255, 255), -1)
+    frame = cv2.resize(phone, None, fx=scale, fy=scale)
+    table, tabs = next(tables(frame, include_tabs=True))
+    assert detect(tabs) == (1, 0)
+    for x, y in [(49, 120), (286, 133), (58, 541)]:
+        assert table[y, x].mean() > 180
+    hand, board = cards(table)
+    deck = Deck(tmp_path)
+    assert [deck.classify(t)[0] for t in hand + board] == ["5c", "9s", "3d"]
 
 
 def test_switch_and_close():

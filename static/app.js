@@ -48,6 +48,7 @@ function show(data, picked){
   $('hint').textContent=hidden?'This table is hidden in Discord. Tracking resumes when it is selected.':s.status
   if(hidden)s.preview=null
 
+  $('target').textContent=data.target
   $('status').textContent=s.status
   $('light').className=data.live?'on':''
   $('pause').textContent=s.running?'Pause':'Resume'

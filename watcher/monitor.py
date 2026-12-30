@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 
 from .game import STREETS, Game, recommend
-from .source import Discord
+from .source import TARGET, Discord
 from .tabs import detect
 from .vision import Deck, Reader, cards, seat_centers, tables
 
@@ -155,7 +155,7 @@ class Monitor:
                 session.advice = session.advice_wait = None
             self.revision += 1
             if action == "pause" or (action == "new" and index == self.selected):
-                self.clear("Looking for ropeboard" if self.running else "Paused")
+                self.clear(f"Looking for {TARGET}" if self.running else "Paused")
             return True
 
     def clear(self, status):
@@ -176,6 +176,7 @@ class Monitor:
                 **games[self.selected],
                 "tables": games,
                 "selected": self.selected,
+                "target": TARGET,
                 "status": self.status,
                 "running": self.running,
                 "preview": self.preview,
@@ -232,7 +233,7 @@ class Monitor:
             candidates = list(tables(frame, include_tabs=True))
             if len(candidates) > 1:
                 self.verified.clear()
-                return None, "Expand only ropeboard’s stream"
+                return None, f"Expand only {TARGET}’s stream"
             if not candidates:
                 status = "Discord visible · No supported poker table found"
                 continue
@@ -241,11 +242,11 @@ class Monitor:
                 # Discord auto-hides stream labels. Renew only while this window
                 # still shows one table, with a short grace period for frame drops.
                 self.verified = {window.id: now + 4}
-                return candidates[0], "Watching ropeboard"
+                return candidates[0], f"Watching {TARGET}"
         if not any(window.id in self.verified for window, _ in windows):
             self.verified.clear()
         if found_table:
-            status = "Poker table found · Show ropeboard’s name in Discord"
+            status = f"Poker table found · Show {TARGET}’s name in Discord"
         return None, status
 
     def process(self, capture, reader, revision):
@@ -282,7 +283,7 @@ class Monitor:
             session.updated = time.monotonic()
             self.live = True
             session.pending = bool(hand or board) and (not good or "??" in labels)
-            self.status = f"Watching ropeboard · Table {self.selected + 1} of {len(self.sessions)}"
+            self.status = f"Watching {TARGET} · Table {self.selected + 1} of {len(self.sessions)}"
             session.decide(hand, board, good, rivals(table), pot, price, seats[-1][1])
 
     def run(self):

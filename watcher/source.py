@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 from Xlib import X, display, error
 
-TARGET = "ropeboard"
+TARGET = "perryapple"
 
 
 class Discord:
