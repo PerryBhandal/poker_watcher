@@ -36,20 +36,38 @@ def red_tables(frame):
         area = frame[y0 : y - round(48 * scale), x0 : x + round(60 * scale)]
         if area.size == 0:
             continue
-        icon = cv2.resize(MENU, None, fx=scale, fy=scale)
-        if any(n < m for n, m in zip(area.shape, icon.shape)):
+        gray = cv2.cvtColor(area, cv2.COLOR_BGR2GRAY)
+        for menu in (MENU, COMPACT_MENU):
+            icon = cv2.resize(menu, None, fx=scale, fy=scale)
+            if any(n < m for n, m in zip(gray.shape, icon.shape)):
+                continue
+            match = cv2.matchTemplate(gray, icon, cv2.TM_CCOEFF_NORMED)
+            _, score, _, (u, v) = cv2.minMaxLoc(match)
+            if score >= 0.62:
+                break
+        else:
             continue
-        match = cv2.matchTemplate(
-            cv2.cvtColor(area, cv2.COLOR_BGR2GRAY), icon, cv2.TM_CCOEFF_NORMED
-        )
-        _, score, _, (u, v) = cv2.minMaxLoc(match)
-        if score < 0.62:
-            continue
-        transform = np.float32([[scale, 0, x0 + u], [0, scale, y0 + v - 6 * scale]])
+        left, top = x0 + u, y0 + v
+        if menu is COMPACT_MENU:
+            # The compact menu center is (16, 27) on the normalized phone.
+            # Measure down to the bottom of the felt (y=531) since avatars
+            # and chips can extend the top and sides of its red contour.
+            cx = left + (icon.shape[1] - 1) / 2
+            cy = top + (icon.shape[0] - 1) / 2
+            scale = (y + h - cy) / (531 - 27)
+            left, top = cx - 16 * scale, cy - 27 * scale
+        else:
+            top -= 6 * scale
+        transform = np.float32([[scale, 0, left], [0, scale, top]])
         phone = cv2.warpAffine(
             frame, transform, (336, 675), flags=cv2.WARP_INVERSE_MAP | cv2.INTER_LINEAR
         )
-        yield phone[51:], phone[:40, 30:150]
+        strip = (
+            cv2.resize(phone[13:41, 30:114], (120, 40))
+            if menu is COMPACT_MENU
+            else phone[:40, 30:150]
+        )
+        yield phone[51:], strip
 
 
 def tables(frame, *, include_tabs=False):
@@ -225,17 +243,48 @@ def tournament(table):
     return np.median(center[:, :, 2]) > np.median(center[:, :, 1]) + 40
 
 
+def has_stack(table, x, y):
+    # The rail and felt can look like letters to OCR at an empty seat.
+    # Look for vertical contrast in the digits, ignoring the red channel.
+    digits = table[y + 9 : y + 18, x - 14 : x + 14, 1]
+    return np.count_nonzero(np.ptp(digits, axis=0) > 45) >= 4
+
+
+def tournament_rows(table):
+    # Scan the inside ends of the side nameplates. Their lower edges meet
+    # the red felt 21 pixels below the name, even after a player folds.
+    rows = []
+    for x, edge in ((49, 76), (285, 259)):
+        _, g, r = table[:330, edge - 4 : edge + 4].mean(1).T
+        felt = (r - g > 30) & (r > 1.6 * g)
+        for end in np.flatnonzero(felt[1:] & ~felt[:-1]) + 1:
+            y = int(end) - 21
+            # A card being dealt can cover the top of the nameplate.
+            if not 90 <= y <= 300 or felt[end - 8 : end].sum() > 1:
+                continue
+            if felt[end : end + 5].sum() >= 4 and has_stack(table, x, y):
+                rows.append(y)
+
+    # Opposite seats share a row. Keep the original eight-seat coordinates
+    # when only those rows are visible or no nameplates can be located.
+    classic = (109, 195, 280)
+    if all(any(abs(y - cy) <= 4 for cy in classic) for y in rows):
+        return classic
+    top, bottom = min(rows), max(rows)
+    if bottom - top >= 60:
+        return top, bottom
+    # Short-handed tables can have an entire row empty.
+    if abs(bottom - 205) <= 4:
+        return 109, 205
+    return (top, 280) if top < 195 else (109, bottom)
+
+
 def seat_centers(table):
     if tournament(table):
-        return [
-            (167, 46),
-            (48, 109),
-            (287, 109),
-            (48, 195),
-            (287, 195),
-            (48, 280),
-            (287, 280),
-        ]
+        rows = tournament_rows(table)
+        if len(rows) == 2:
+            return [(168, 46)] + [(x, y) for y in rows for x in (49, 285)]
+        return [(167, 46)] + [(x, y) for y in rows for x in (48, 287)]
     return [(48, 120), (286, 120)]
 
 
@@ -274,6 +323,9 @@ class Reader:
             # background above and below each digit to remove the vertical edge.
             gray = cv2.cvtColor(area, cv2.COLOR_BGR2GRAY).astype(np.float32)
             bg = np.median(gray[[0, 1, -2, -1]], axis=0)
+            # Highlighted stacks on the compact red table use dark digits.
+            if np.median(bg) > 127:
+                gray, bg = 255 - gray, 255 - bg
             ink = (gray - bg) * 255 / np.maximum(255 - bg, 1)
             area = cv2.cvtColor(
                 np.clip(ink, 0, 255).astype(np.uint8), cv2.COLOR_GRAY2BGR
@@ -292,10 +344,14 @@ class Reader:
 
     def seats(self, im):
         red = tournament(im)
-        for cx, cy in seat_centers(im) + [(55, 470)]:
+        centers = seat_centers(im)
+        for cx, cy in centers + [(55, 470)]:
             hero = cy == 470
-            # Exclude the badge at the edge of the three-seat nameplate.
-            half = 32 if red else 26
+            if red and not hero and not has_stack(im, cx, cy):
+                yield "", None
+                continue
+            # Exclude badges at the edges of compact nameplates.
+            half = {2: 26, 5: 30, 7: 32}[len(centers)]
             x = cx - half
             if not hero and not red:
                 _b, g, r = im[cy + 8 : cy + 18, cx - 27 : cx + 26].mean((0, 1))
@@ -308,7 +364,7 @@ class Reader:
             name = self.line(cv2.normalize(area, None, 0, 255, cv2.NORM_MINMAX))
             name = " ".join(name.split())
             # Blue text denotes an action, even if OCR misspells it.
-            if np.sum(area[:, :, 0].astype(float) - area[:, :, 2] > 60) > 14:
+            if np.sum(area[:, :, 0].astype(float) - area[:, :, 2] > 40) > 14:
                 name = ""
             if (
                 len(name) < 3
