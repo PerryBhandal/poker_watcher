@@ -1,12 +1,29 @@
 """Read Discord client windows, never the root screen or other apps."""
 
 import re
+from configparser import ConfigParser
+from pathlib import Path
 
 import cv2
 import numpy as np
 from Xlib import X, display, error
 
-TARGET = "perryapple"
+
+def load_username(path):
+    config = ConfigParser(interpolation=None)
+    with path.open(encoding="utf-8") as file:
+        config.read_file(file)
+    username = config.get("discord", "username", fallback="").strip()
+    if not username:
+        raise ValueError(f"Set a non-empty username under [discord] in {path}")
+    return username
+
+
+TARGET = load_username(Path(__file__).resolve().parents[1] / "config.ini")
+
+
+def matches_target(text):
+    return TARGET.casefold() in text.casefold()
 
 
 class Discord:
@@ -47,7 +64,7 @@ class Discord:
                     continue
                 if win.get_attributes().map_state != X.IsViewable:
                     continue
-                found.append((win, TARGET in title.lower()))
+                found.append((win, matches_target(title)))
             except (error.XError, UnicodeError):
                 continue
         return sorted(found, key=lambda item: not item[1])

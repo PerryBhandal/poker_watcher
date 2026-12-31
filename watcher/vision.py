@@ -293,18 +293,18 @@ class Reader:
         self.ocr = tesserocr.PyTessBaseAPI(path=str(ASSETS), psm=7)
 
     def target(self, frame):
-        from .source import TARGET
+        from .source import matches_target
 
         self.ocr.SetPageSegMode(11)
         try:
             self.ocr.SetImage(Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)))
-            if TARGET in self.ocr.GetUTF8Text().lower():
+            if matches_target(self.ocr.GetUTF8Text()):
                 return True
             # Small white stream labels are easy to miss on Discord's dark UI.
             gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
             enlarged = cv2.resize(255 - gray, None, fx=2, fy=2)
             self.ocr.SetImage(Image.fromarray(enlarged))
-            return TARGET in self.ocr.GetUTF8Text().lower()
+            return matches_target(self.ocr.GetUTF8Text())
         finally:
             self.ocr.SetPageSegMode(7)
 

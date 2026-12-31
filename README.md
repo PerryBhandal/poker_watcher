@@ -2,7 +2,9 @@
 
 Run `./run.sh` here to start or reopen the [local dashboard](http://127.0.0.1:8765). The launcher installs dependencies into .venv the first time. Tested on Ubuntu with Python 3.12, X11 and a compositing window manager. Python's venv package must be available.
 
-Show perryapple's name and one portrait phone stream in an unminimized Discord window. Keep the phone's top bar visible. The watcher checks the name by title or OCR. It automatically recognizes green three-seat tables and red six-seat and eight-seat tournaments. It uses the menu icon to align the compact iOS layout and the side nameplates to locate tournament seats. It retries after interruptions. It can't join calls, change streams or click poker controls. Name matching in a sidebar can't establish who is sharing when multiple streams are present.
+To change the Discord streamer, edit `username` under `[discord]` in [config.ini](config.ini). Enter the name without quotes. Matching ignores capitalization. The watcher reads the file at startup. To apply a change, restart the background service with `systemctl --user restart poker-watcher` or stop a foreground run with Ctrl+C and start `./run.sh` again.
+
+Show the configured name and one portrait phone stream in an unminimized Discord window. Keep the phone's top bar visible. The watcher checks the name by title or OCR. It automatically recognizes green three-seat tables and red six-seat and eight-seat tournaments. It uses the menu icon to align the compact iOS layout and the side nameplates to locate tournament seats. It retries after interruptions. It can't join calls, change streams or click poker controls. Name matching in a sidebar can't establish who is sharing when multiple streams are present.
 
 Once verified, the watcher follows a single table in the same Discord window even if the name overlay fades. It allows gaps of up to four seconds between detections. If the window disappears, multiple streams appear, or the gap lasts longer, show the name again. A change of streamer in the same window without a visible interruption can go undetected.
 
